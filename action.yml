@@ -14,6 +14,7 @@ inputs:
     description: 'Replace forward slashes with hyphens in branch names e.g. `feature/test` -> `feature-test`'
     default: 'false'
     required: false
+
 outputs:
   is_default:
     value: ${{ steps.default.outputs.is_default }}
@@ -39,6 +40,7 @@ outputs:
   tag:
     value: ${{ steps.tag.outputs.tag }}
     description: 'The tag that triggered the workflow run. e.g `v0.0.1`, `0.0.1`'
+
 runs:
   using: "composite"
   steps:
@@ -81,8 +83,8 @@ runs:
           REF_BRANCH=${REF_BRANCH/refs\/heads\//}
 
           # Strip branch prefix if provided
-          REF_BRANCH=${REF_BRANCH/"$INPUTS_STRIP_BRANCH_PREFIX"/}
-          HEAD_REF=${HEAD_REF/"$INPUTS_STRIP_BRANCH_PREFIX"/}
+          REF_BRANCH=${REF_BRANCH/$INPUTS_STRIP_BRANCH_PREFIX/}
+          HEAD_REF=${HEAD_REF/$INPUTS_STRIP_BRANCH_PREFIX/}
 
           # Replace slashes with hyphens if enabled
           if [[ "$INPUTS_REPLACE_SLASHES" == "true" ]]; then
@@ -99,7 +101,7 @@ runs:
           printf "ref_branch=%s\n" "$safe_ref" >> "$GITHUB_OUTPUT"
         else
           BASE_REF=$(printf "%q" "$GITHUB_EVENT_BASE_REF")
-          BASE_REF=${BASE_REF/refs\/heads\/"$INPUTS_STRIP_TAG_PREFIX"/}
+          BASE_REF=${BASE_REF/refs\/heads\/$INPUTS_STRIP_TAG_PREFIX/}
 
           # Replace slashes with hyphens if enabled
           if [[ "$INPUTS_REPLACE_SLASHES" == "true" ]]; then
@@ -155,7 +157,7 @@ runs:
         # "Set the tag name..."
         if [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
           REF=$(printf "%q" "$GITHUB_REF")
-          TAG="${REF/refs\/tags\/"$INPUTS_STRIP_TAG_PREFIX"/}"
+          TAG="${REF/refs\/tags\/$INPUTS_STRIP_TAG_PREFIX/}"
 
           # Replace slashes with hyphens if enabled
           if [[ "$INPUTS_REPLACE_SLASHES" == "true" ]]; then
@@ -169,6 +171,7 @@ runs:
           echo "is_tag=false" >> "$GITHUB_OUTPUT"
         fi
       shell: bash
+
 branding:
   icon: git-branch
   color: white

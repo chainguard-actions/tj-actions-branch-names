@@ -4,111 +4,149 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **tj-actions--branch-names/v9** was hardened automatically. 7 finding(s) were identified and resolved across 2 iteration(s).
+Action **tj-actions--branch-names/v9** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
-### script-injection (severity: high)
+### github-env-injection (severity: high)
 
-Sub-rule (a): Multiple `run:` blocks in test.yml directly interpolate `${{ steps.*.outputs.* }}` expressions inside shell commands. For example: `echo "Default Branch: ${{ steps.branch-names.outputs.default_branch }}"` and `head_ref="${{ steps.branch-names-replace-slashes.outputs.head_ref_branch }}"`. Any `${{ ... }}` expression interpolated directly into a `run:` block is a script-injection risk because YAML template substitution happens before the shell ever sees the value, allowing shell metacharacters to be injected. These step outputs are derived from attacker-controllable branch/ref names.
+Step 'current_branch' writes values taken from earlier step outputs (steps.branch.outputs.head_ref_branch / ref_branch, which come from github.head_ref / github.ref) to $GITHUB_OUTPUT without stripping newlines first: `echo "current_branch=$HEAD_REF_BRANCH" >> "$GITHUB_OUTPUT"` and `echo "current_branch=$REF_BRANCH" >> "$GITHUB_OUTPUT"`. Fix: set safe=$(printf '%s' "$VAR" | tr -d '\n\r') and write "$safe" instead.
 
 Locations:
 
-- `.github/workflows/test.yml:31`
-- `.github/workflows/test.yml:107`
+- `action.yml:103`
+- `action.yml:105`
 
 ### github-env-injection (severity: high)
 
-The `current_branch` step in action.yml writes untrusted values to $GITHUB_OUTPUT without sanitization: `echo "current_branch=$HEAD_REF_BRANCH" >> "$GITHUB_OUTPUT"` and `echo "current_branch=$REF_BRANCH" >> "$GITHUB_OUTPUT"`. The env vars HEAD_REF_BRANCH and REF_BRANCH are sourced from `steps.branch.outputs.head_ref_branch` and `steps.branch.outputs.ref_branch`, which are themselves derived from `github.head_ref` and `github.ref` (attacker-controllable). No `printf '%s' ... | tr -d '\n\r'` sanitization is applied before the write, allowing newline injection into the output file.
+Step 'default' writes DEFAULT_BRANCH (from github.event.repository.default_branch) to $GITHUB_OUTPUT without stripping newlines first: `echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"`. Fix: run the value through printf '%s' ... | tr -d '\n\r' before writing it.
 
 Locations:
 
-- `action.yml:94`
+- `action.yml:120`
+- `action.yml:123`
 
-### github-env-injection (severity: high)
+### prior-fix (severity: high)
 
-The `default` step in action.yml writes `echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"` (twice, in both branches of the if/else) without sanitization. The env var DEFAULT_BRANCH is sourced from `github.event.repository.default_branch` (workflow-controlled). No `printf '%s' ... | tr -d '\n\r'` sanitization is applied before the write, allowing newline injection into the output file.
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 04e130b..73b054f 100644
+--- a/action.yml
++++ b/action.yml
+@@ -14,7 +14,6 @@ inputs:
+     description: 'Replace forward slashes with hyphens in branch names e.g. `feature/test` -> `feature-test`'
+     default: 'false'
+     required: false
+-
+ outputs:
+   is_default:
+     value: ${{ steps.default.outputs.is_default }}
+@@ -40,10 +39,9 @@ outputs:
+   tag:
+     value: ${{ steps.tag.outputs.tag }}
+     description: 'The tag that triggered the workflow run. e.g `v0.0.1`, `0.0.1`'
+-
+ runs:
+   using: "composite"
+   steps:
+     - id: branch
+       env:
+         GITHUB_REF: ${{ github.ref }}
+@@ -66,8 +64,8 @@ runs:
+           REF_BRANCH=${REF_BRANCH/refs\/heads\//}
+ 
+           # Strip branch prefix if provided
+-          REF_BRANCH=${REF_BRANCH/$INPUTS_STRIP_BRANCH_PREFIX/}
+-          HEAD_REF=${HEAD_REF/$INPUTS_STRIP_BRANCH_PREFIX/}
++          REF_BRANCH=${REF_BRANCH/"$INPUTS_STRIP_BRANCH_PREFIX"/}
++          HEAD_REF=${HEAD_REF/"$INPUTS_STRIP_BRANCH_PREFIX"/}
+ 
+           # Replace slashes with hyphens if enabled
+           if [[ "$INPUTS_REPLACE_SLASHES" == "true" ]]; then
+@@ -76,18 +74,22 @@ runs:
+             REF_BRANCH=${REF_BRANCH//\//-}
+           fi
+ 
+-          printf "base_ref_branch=%s\n" "$BASE_REF" >> "$GITHUB_OUTPUT"
+-          printf "head_ref_branch=%s\n" "$HEAD_REF" >> "$GITHUB_OUTPUT"
+-          printf "ref_branch=%s\n" "$REF_BRANCH" >> "$GITHUB_OUTPUT"
++          safe_base=$(printf '%s' "$BASE_REF" | tr -d '\n\r')
++          safe_head=$(printf '%s' "$HEAD_REF" | tr -d '\n\r')
++          safe_ref=$(printf '%s' "$REF_BRANCH" | tr -d '\n\r')
++          printf "base_ref_branch=%s\n" "$safe_base" >> "$GITHUB_OUTPUT"
++          printf "head_ref_branch=%s\n" "$safe_head" >> "$GITHUB_OUTPUT"
++          printf "ref_branch=%s\n" "$safe_ref" >> "$GITHUB_OUTPUT"
+         else
+           BASE_REF=$(printf "%q" "$GITHUB_EVENT_BASE_REF")
+-          BASE_REF=${BASE_REF/refs\/heads\/$INPUTS_STRIP_TAG_PREFIX/}
++          BASE_REF=${BASE_REF/refs\/heads\/"$INPUTS_STRIP_TAG_PREFIX"/}
+ 
+           # Replace slashes with hyphens if enabled
+           if [[ "$INPUTS_REPLACE_SLASHES" == "true" ]]; then
+             BASE_REF=${BASE_REF//\//-}
+           fi
+-          printf "base_ref_branch=%s\n" "$BASE_REF" >> "$GITHUB_OUTPUT"
++          safe_base=$(printf '%s' "$BASE_REF" | tr -d '\n\r')
++          printf "base_ref_branch=%s\n" "$safe_base" >> "$GITHUB_OUTPUT"
+         fi
+       shell: bash
+     - id: current_branch
+@@ -100,9 +102,11 @@ runs:
+         # "Set the current branch name..."
+         if [[ "$GITHUB_REF" != "refs/tags/"* ]]; then
+           if [[ "$GITHUB_EVENT_NAME" == *"pull_request"* ]]; then
+-            echo "current_branch=$HEAD_REF_BRANCH" >> "$GITHUB_OUTPUT"
++            safe=$(printf '%s' "$HEAD_REF_BRANCH" | tr -d '\n\r')
++            echo "current_branch=$safe" >> "$GITHUB_OUTPUT"
+           else
+-            echo "current_branch=$REF_BRANCH" >> "$GITHUB_OUTPUT"
++            safe=$(printf '%s' "$REF_BRANCH" | tr -d '\n\r')
++            echo "current_branch=$safe" >> "$GITHUB_OUTPUT"
+           fi
+         fi
+       shell: bash
+@@ -115,12 +119,13 @@ runs:
+       run: |
+         # "Set the default branch name..."
+         if [[ "$GITHUB_REF" != "refs/tags/"* ]]; then
++          safe_default=$(printf '%s' "$DEFAULT_BRANCH" | tr -d '\n\r')
+           if [[ "$CURRENT_BRANCH" == "$DEFAULT_BRANCH" && "$FORK" != "true" ]]; then
+             echo "is_default=true" >> "$GITHUB_OUTPUT"
+-            echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
++            echo "default_branch=$safe_default" >> "$GITHUB_OUTPUT"
+           else
+             echo "is_default=false" >> "$GITHUB_OUTPUT"
+-            echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
++            echo "default_branch=$safe_default" >> "$GITHUB_OUTPUT"
+           fi
+         fi
+       shell: bash
+@@ -133,20 +138,20 @@ runs:
+         # "Set the tag name..."
+         if [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
+           REF=$(printf "%q" "$GITHUB_REF")
+-          TAG="${REF/refs\/tags\/$INPUTS_STRIP_TA
+... (truncated)
+```
 
 Locations:
 
-- `action.yml:110`
-- `action.yml:112`
-
-### missing-permissions (severity: medium)
-
-The workflow file test.yml has no top-level `permissions:` key and no job-level `permissions:` key on any of its jobs. Without explicit permissions, the workflow inherits the repository's default token permissions, which may be overly broad (e.g., write access to contents). Explicit minimal permissions should be declared.
-
-Locations:
-
-- `.github/workflows/test.yml:1`
-
-### missing-permissions (severity: medium)
-
-The workflow file codacy-analysis.yml has no top-level `permissions:` key and no job-level `permissions:` key on any of its jobs. Without explicit permissions, the workflow inherits the repository's default token permissions, which may be overly broad. Explicit minimal permissions (e.g., `security-events: write` for SARIF upload) should be declared.
-
-Locations:
-
-- `.github/workflows/codacy-analysis.yml:1`
-
-### unpinned-uses (severity: high)
-
-The following `uses:` references in codacy-analysis.yml are pinned to mutable tag refs rather than immutable 40-character commit SHAs, making them vulnerable to supply-chain attacks if the tag is moved: `codacy/codacy-analysis-cli-action@v4.4.7` (line 35) and `github/codeql-action/upload-sarif@v3` (line 50). Each should be pinned to a full SHA digest.
-
-Locations:
-
-- `.github/workflows/codacy-analysis.yml:35`
-- `.github/workflows/codacy-analysis.yml:50`
-
-### unpinned-uses (severity: high)
-
-The following `uses:` references in update-readme.yml are pinned to mutable tag refs rather than immutable 40-character commit SHAs, making them vulnerable to supply-chain attacks: `tj-actions/auto-doc@v3` (line 21), `tj-actions/remark@v3` (line 27), `tj-actions/verify-changed-files@v20` (line 30), and `peter-evans/create-pull-request@v7` (line 43). Each should be pinned to a full SHA digest.
-
-Locations:
-
-- `.github/workflows/update-readme.yml:21`
-- `.github/workflows/update-readme.yml:27`
-- `.github/workflows/update-readme.yml:30`
-- `.github/workflows/update-readme.yml:43`
+- `action.yml`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, github-env-injection, missing-permissions, unpinned-uses
+**Fixes applied:** github-env-injection, prior-fix
 
 **Notes:**
 
-Fixed all 7 findings across 4 files:
-
-1. **script-injection** (test.yml lines 31, 107 and all other occurrences): Moved all `${{ steps.*.outputs.* }}` expressions from `run:` blocks into `env:` blocks, referencing them as plain env vars in shell scripts.
-
-2. **github-env-injection** (action.yml lines 94, 110, 112): Added `printf '%s' "$VAR" | tr -d '\n\r'` sanitization before writing HEAD_REF_BRANCH, REF_BRANCH, and DEFAULT_BRANCH to $GITHUB_OUTPUT in the `current_branch` and `default` steps.
-
-3. **missing-permissions** (test.yml): Added top-level `permissions: contents: read`.
-
-4. **missing-permissions** (codacy-analysis.yml): Added top-level `permissions: contents: read` and `security-events: write`.
-
-5. **unpinned-uses** (codacy-analysis.yml): Pinned `codacy/codacy-analysis-cli-action@562ee3e...` and `github/codeql-action/upload-sarif@f371297...`.
-
-6. **unpinned-uses** (update-readme.yml): Pinned `tj-actions/auto-doc@b10ceed...`, `tj-actions/remark@10fc407...`, `tj-actions/verify-changed-files@a1c6ace...`, and `peter-evans/create-pull-request@22a9089...`.
-
-### Iteration 2
-
-**Fixes applied:** github-env-injection, script-injection
-
-**Notes:**
-
-Fixed all three findings in hardened/action/action.yml:
-
-1. **github-env-injection (branch step)**: Added `safe_base=$(printf '%s' "$BASE_REF" | tr -d '\n\r')`, `safe_head=$(printf '%s' "$HEAD_REF" | tr -d '\n\r')`, and `safe_ref=$(printf '%s' "$REF_BRANCH" | tr -d '\n\r')` before writing to $GITHUB_OUTPUT for the non-tag branch. Similarly added `safe_base` sanitization for the tag branch of the `branch` step.
-
-2. **github-env-injection (tag step)**: Added `safe_tag=$(printf '%s' "$TAG" | tr -d '\n\r')` before writing `tag=` to $GITHUB_OUTPUT.
-
-3. **script-injection**: Quoted the prefix variables inside bash pattern substitutions: changed `${REF_BRANCH/$INPUTS_STRIP_BRANCH_PREFIX/}` to `${REF_BRANCH/"$INPUTS_STRIP_BRANCH_PREFIX"/}`, `${HEAD_REF/$INPUTS_STRIP_BRANCH_PREFIX/}` to `${HEAD_REF/"$INPUTS_STRIP_BRANCH_PREFIX"/}`, `${BASE_REF/refs\/heads\/$INPUTS_STRIP_TAG_PREFIX/}` to `${BASE_REF/refs\/heads\/"$INPUTS_STRIP_TAG_PREFIX"/}`, and `${REF/refs\/tags\/$INPUTS_STRIP_TAG_PREFIX/}` to `${REF/refs\/tags\/"$INPUTS_STRIP_TAG_PREFIX"/}`. Quoting the pattern in bash parameter expansion prevents glob metacharacter interpretation.
+In action.yml, every value written to $GITHUB_OUTPUT now goes through printf '%s' ... | tr -d '\n\r' first. That covers base/head/ref branch in the 'branch' step, current_branch, default_branch and tag. This puts back the output sanitization from the previous harden. One change from that harden was left out on purpose: it had put quotes around $INPUTS_STRIP_*_PREFIX inside the ${var/pattern/} substitutions. That is pattern matching, not injection, and quoting it would stop glob characters in a prefix from working as they do upstream, so upstream's form is kept. Nothing was run to test this.
 
